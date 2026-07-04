@@ -21,7 +21,10 @@ const userQuery = {
             skillsLearn
         FROM user
         WHERE userId = ?
-    `
+    `,
+    getAllUsers: "SELECT userId, userName AS name, bio, profilePhoto, skillsKnow, skillsLearn FROM user WHERE userId != ?",
+
+    getOtherUserProfile: "SELECT userId, userName as name, bio, profilePhoto, skillsKnow, skillsLearn, averageRating, totalSwaps FROM user WHERE userId = ?"
 
 };
 
