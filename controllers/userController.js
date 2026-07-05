@@ -10,6 +10,16 @@ const safeParse = (data) => {
     }
 };
 
+// Simple, clean comparison: lowercase + trim.
+// Relies on skill names being entered consistently (via the frontend
+// skill autocomplete/dropdown), so no synonym/normalization logic needed here.
+const skillsMatch = (a, b) => {
+    const normA = (a || "").toLowerCase().trim();
+    const normB = (b || "").toLowerCase().trim();
+    if (!normA || !normB) return false;
+    return normA === normB;
+};
+
 const updateProfile = (req, res) => {
     try {
         const { bio } = req.body;
@@ -92,20 +102,14 @@ const getSkillMatches = (req, res) => {
 
                 // Teaching logic: My 'Know' vs Their 'Learn'
                 const canTeachThem = theirLearn.some(learnSkill => {
-                    const learnVal = typeof learnSkill === 'string' ? learnSkill.toLowerCase() : (learnSkill.name ? learnSkill.name.toLowerCase() : "");
-                    return myKnow.some(k => {
-                        const knowVal = k.name ? k.name.toLowerCase() : "";
-                        return knowVal && learnVal && (knowVal.includes(learnVal) || learnVal.includes(knowVal));
-                    });
+                    const learnVal = typeof learnSkill === 'string' ? learnSkill : (learnSkill.name || "");
+                    return myKnow.some(k => skillsMatch(k.name, learnVal));
                 });
                 
                 // Learning logic: Their 'Know' vs My 'Learn'
                 const canLearnFromThem = theirKnow.some(knowSkill => {
-                    const knowVal = knowSkill.name ? knowSkill.name.toLowerCase() : "";
-                    return myLearn.some(l => {
-                        const learnVal = l.toLowerCase();
-                        return knowVal && learnVal && (knowVal.includes(learnVal) || learnVal.includes(knowVal));
-                    });
+                    const knowVal = knowSkill.name || "";
+                    return myLearn.some(l => skillsMatch(knowVal, l));
                 });
 
                 return canTeachThem && canLearnFromThem;
@@ -119,18 +123,24 @@ const getSkillMatches = (req, res) => {
 
 const searchSkillLearn = (req, res) => {
     const userId = req.user.id;
-    const skillName = (req.query.skill || "").toLowerCase();
+    const skillName = (req.query.skill || "").toLowerCase().trim();
 
     db.query(userQuery.getAllUsers, [userId], (err, allUsers) => {
         if (err) return res.status(500).json({ success: false });
-        
+
+        console.log("SEARCH DEBUG — searching for:", JSON.stringify(skillName));
+        console.log("SEARCH DEBUG — allUsers count:", allUsers.length);
+
         const results = allUsers.filter(user => {
-            const learnSkills = safeParse(user.skillsLearn);
-            return learnSkills.some(s => {
-                const skillVal = typeof s === 'string' ? s : (s.name || "");
-                return skillVal.toLowerCase().includes(skillName);
+            const knowSkills = safeParse(user.skillsKnow);
+            console.log("SEARCH DEBUG — user:", user.userName, "skillsKnow:", knowSkills);
+            return knowSkills.some(s => {
+                const skillVal = (typeof s === 'string' ? s : (s.name || "")).toLowerCase();
+                return skillVal.includes(skillName);
             });
         });
+
+        console.log("SEARCH DEBUG — matched count:", results.length);
         res.json({ success: true, data: results });
     });
 };
