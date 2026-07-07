@@ -7,12 +7,16 @@ const {
     getMySessions,
     uploadSessionVideo,
     getSessionDetail,
-    updateProgress
+    updateProgress,
+    submitReview,
+    getReviewsForUser
 } = require("../controllers/sessionController");
 
 router.post("/schedule", verifyToken, scheduleSession);
 router.get("/my-sessions", verifyToken, getMySessions);
+router.get("/reviews/:userId", verifyToken, getReviewsForUser);
 router.post("/:sessionId/upload-video", verifyToken, videoUpload.single("video"), uploadSessionVideo);
+router.post("/:sessionId/review", verifyToken, submitReview);
 router.get("/:sessionId", verifyToken, getSessionDetail);
 router.post("/:sessionId/progress", verifyToken, updateProgress);
 

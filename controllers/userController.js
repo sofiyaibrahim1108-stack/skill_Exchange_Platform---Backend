@@ -10,9 +10,6 @@ const safeParse = (data) => {
     }
 };
 
-// Simple, clean comparison: lowercase + trim.
-// Relies on skill names being entered consistently (via the frontend
-// skill autocomplete/dropdown), so no synonym/normalization logic needed here.
 const skillsMatch = (a, b) => {
     const normA = (a || "").toLowerCase().trim();
     const normB = (b || "").toLowerCase().trim();

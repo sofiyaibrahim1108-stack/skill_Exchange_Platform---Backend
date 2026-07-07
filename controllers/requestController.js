@@ -9,7 +9,7 @@ const sendRequest = (req, res) => {
         return res.status(400).json({ success: false, message: "You cannot send a request to yourself." });
     }
 
-    db.query(requestQuery.checkExisting, [senderId, receiverId], (err, existing) => {
+    db.query(requestQuery.checkExisting, [senderId, receiverId, receiverId, senderId], (err, existing) => {
         if (err) return res.status(500).json({ success: false, message: "Database Error" });
 
         if (existing.length > 0) {

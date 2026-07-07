@@ -1,7 +1,7 @@
 const db = require("../config/db");
 const sessionQuery = require("../queries/sessionQuery");
 
-// role: "teach" (I teach the other person) or "learn" (I learn from them)
+// role: "teach" or "learn" 
 const scheduleSession = (req, res) => {
     const userId = req.user.id;
     const { connectionId, otherUserId, role, skillName, sessionDate, sessionTime } = req.body;
@@ -32,7 +32,6 @@ const getMySessions = (req, res) => {
     });
 };
 
-// Teacher uploads the video file for a session they are teaching
 const uploadSessionVideo = (req, res) => {
     const teacherId = req.user.id;
     const { sessionId } = req.params;
@@ -52,8 +51,6 @@ const uploadSessionVideo = (req, res) => {
     });
 };
 
-// Checks whether THIS session's video is unlocked for the learner —
-// i.e. every earlier session (by date/time) in the same connection is completed.
 const checkSessionUnlocked = (sessionId, connectionId, callback) => {
     db.query(sessionQuery.getSessionsInConnection, [connectionId], (err, allSessions) => {
         if (err) return callback(err, false);
@@ -81,18 +78,32 @@ const getSessionDetail = (req, res) => {
         const session = sessionResult[0];
 
         checkSessionUnlocked(sessionId, session.connectionId, (unlockErr, unlocked) => {
-            if (unlockErr) return res.status(500).json({ success: false, message: "Database Error" });
+            if (unlockErr) {
+                console.error("checkSessionUnlocked error:", unlockErr);
+                return res.status(500).json({ success: false, message: "Database Error" });
+            }
 
             db.query(sessionQuery.getProgress, [sessionId, userId], (progErr, progressResult) => {
-                if (progErr) return res.status(500).json({ success: false, message: "Database Error" });
+                if (progErr) {
+                    console.error("getProgress error:", progErr);
+                    return res.status(500).json({ success: false, message: "Database Error" });
+                }
 
-                return res.status(200).json({
-                    success: true,
-                    data: {
-                        session,
-                        unlocked,
-                        progress: progressResult[0] || null
+                db.query(sessionQuery.checkReviewExists, [sessionId], (reviewErr, reviewResult) => {
+                    if (reviewErr) {
+                        console.error("checkReviewExists error:", reviewErr);
+                        return res.status(500).json({ success: false, message: "Database Error" });
                     }
+
+                    return res.status(200).json({
+                        success: true,
+                        data: {
+                            session,
+                            unlocked,
+                            progress: progressResult[0] || null,
+                            hasReview: reviewResult.length > 0
+                        }
+                    });
                 });
             });
         });
@@ -118,8 +129,27 @@ const updateProgress = (req, res) => {
             if (err) return res.status(500).json({ success: false, message: "Database Error" });
 
             if (completed) {
-                db.query(sessionQuery.markSessionCompleted, [sessionId], (markErr) => {
-                    if (markErr) console.error("Mark completed error:", markErr);
+                db.query(sessionQuery.markSessionCompleted, [sessionId], (markErr, result) => {
+                    if (markErr) {
+                        console.error("Mark completed error:", markErr);
+                        return;
+                    }
+                    // affectedRows > 0 only the FIRST time this session flips to
+                    // 'completed' (the query is guarded with status != 'completed').
+                    // Use that to award swap credit to both people exactly once.
+                    if (result.affectedRows > 0) {
+                        db.query(sessionQuery.getSessionById, [sessionId], (sessErr, sessRows) => {
+                            if (sessErr || sessRows.length === 0) return;
+                            const sess = sessRows[0];
+                            db.query(
+                                sessionQuery.incrementSwapCounts,
+                                [sess.teacherId, sess.learnerId],
+                                (swapErr) => {
+                                    if (swapErr) console.error("Increment swap count error:", swapErr);
+                                }
+                            );
+                        });
+                    }
                 });
             }
 
@@ -128,10 +158,76 @@ const updateProgress = (req, res) => {
     );
 };
 
+// Learner submits a rating + feedback for a completed session. Only the
+// learner of that specific session can review it, only once it's completed,
+// and only once (DB has a UNIQUE constraint on sessionId as a backstop).
+const submitReview = (req, res) => {
+    const learnerId = req.user.id;
+    const { sessionId } = req.params;
+    const { rating, feedback } = req.body;
+
+    const ratingNum = Number(rating);
+    if (!ratingNum || ratingNum < 1 || ratingNum > 5) {
+        return res.status(400).json({ success: false, message: "Rating must be between 1 and 5" });
+    }
+
+    db.query(sessionQuery.getSessionById, [sessionId], (err, rows) => {
+        if (err || rows.length === 0) {
+            return res.status(404).json({ success: false, message: "Session not found" });
+        }
+        const session = rows[0];
+
+        if (session.learnerId !== learnerId) {
+            return res.status(403).json({ success: false, message: "Only the learner can review this session" });
+        }
+        if (session.status !== "completed") {
+            return res.status(400).json({ success: false, message: "Finish watching the session before reviewing it" });
+        }
+
+        db.query(
+            sessionQuery.insertReview,
+            [sessionId, session.teacherId, learnerId, ratingNum, feedback || ""],
+            (insertErr) => {
+                if (insertErr) {
+                    if (insertErr.code === "ER_DUP_ENTRY") {
+                        return res.status(400).json({ success: false, message: "You already reviewed this session" });
+                    }
+                    console.error("Insert review error:", insertErr);
+                    return res.status(500).json({ success: false, message: "Database Error" });
+                }
+
+                // Recalculate the teacher's overall average from every review
+                // they've received, so the profile stays accurate.
+                db.query(
+                    sessionQuery.recalculateTeacherRating,
+                    [session.teacherId, session.teacherId],
+                    (calcErr) => {
+                        if (calcErr) console.error("Recalculate rating error:", calcErr);
+                        return res.status(200).json({ success: true, message: "Review submitted!" });
+                    }
+                );
+            }
+        );
+    });
+};
+
+// All reviews a given user has received as a teacher — used to render the
+// feedback list on their profile.
+const getReviewsForUser = (req, res) => {
+    const { userId } = req.params;
+
+    db.query(sessionQuery.getReviewsForUser, [userId], (err, results) => {
+        if (err) return res.status(500).json({ success: false, message: "Database Error" });
+        return res.status(200).json({ success: true, data: results });
+    });
+};
+
 module.exports = {
     scheduleSession,
     getMySessions,
     uploadSessionVideo,
     getSessionDetail,
-    updateProgress
+    updateProgress,
+    submitReview,
+    getReviewsForUser
 };

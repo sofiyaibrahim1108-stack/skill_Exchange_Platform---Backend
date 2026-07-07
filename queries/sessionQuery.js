@@ -34,8 +34,6 @@ const sessionQuery = {
         SELECT * FROM sessions WHERE id = ?
     `,
 
-    // All sessions in the same connection, ordered — used to figure out
-    // whether this session's video should be unlocked yet.
     getSessionsInConnection: `
         SELECT id, status FROM sessions
         WHERE connectionId = ?
@@ -57,7 +55,43 @@ const sessionQuery = {
     `,
 
     markSessionCompleted: `
-        UPDATE sessions SET status = 'completed' WHERE id = ?
+        UPDATE sessions SET status = 'completed' WHERE id = ? AND status != 'completed'
+    `,
+
+    incrementSwapCounts: `
+        UPDATE user SET totalSwaps = totalSwaps + 1 WHERE userId IN (?, ?)
+    `,
+
+    checkReviewExists: `
+        SELECT * FROM sessionReviews WHERE sessionId = ?
+    `,
+
+    insertReview: `
+        INSERT INTO sessionReviews (sessionId, teacherId, learnerId, rating, feedback)
+        VALUES (?, ?, ?, ?, ?)
+    `,
+
+    
+    recalculateTeacherRating: `
+        UPDATE user
+        SET averageRating = (SELECT ROUND(AVG(rating), 1) FROM sessionReviews WHERE teacherId = ?)
+        WHERE userId = ?
+    `,
+
+    getReviewsForUser: `
+        SELECT
+            sr.id,
+            sr.rating,
+            sr.feedback,
+            sr.createdAt,
+            s.skillName,
+            u.userName AS learnerName,
+            u.profilePhoto AS learnerPhoto
+        FROM sessionReviews sr
+        JOIN sessions s ON sr.sessionId = s.id
+        JOIN user u ON sr.learnerId = u.userId
+        WHERE sr.teacherId = ?
+        ORDER BY sr.createdAt DESC
     `
 };
 

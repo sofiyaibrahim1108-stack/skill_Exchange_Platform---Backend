@@ -119,6 +119,13 @@ const login = (req, res) => {
 
             const user = result[0];
 
+            if (user.isBlocked) {
+                return res.status(403).json({
+                    success: false,
+                    message: "Your account has been blocked by the admin. Contact support for help."
+                });
+            }
+
             // Compare Password
             const isMatch = await bcrypt.compare(password, user.password);
 
